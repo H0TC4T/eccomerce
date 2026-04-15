@@ -1,0 +1,261 @@
+<?php
+session_start();
+require_once 'includes/db.php';
+
+if (!isset($_SESSION['user_id'])) {
+    header('Location: login.php');
+    exit();
+}
+
+$user_id = $_SESSION['user_id'];
+$total_price = 0;
+
+// Fetch cart items from the database
+$query = "SELECT ci.id, ci.product_id, ci.quantity, p.name, p.price, p.image
+          FROM cart ci
+          JOIN products p ON ci.product_id = p.id
+          WHERE ci.user_id = ?";
+$stmt = $conn->prepare($query);
+$stmt->bind_param('i', $user_id);
+$stmt->execute();
+$result = $stmt->get_result();
+
+// Calculate total price
+$cart_items = [];
+while ($row = $result->fetch_assoc()) {
+    $total_price += $row['price'] * $row['quantity'];
+    $cart_items[] = $row;
+}
+
+$stmt->close();
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // Get buyer information from the form
+    $name = $_POST['name'];
+    $address = $_POST['address'];
+    $phone_number = $_POST['phone_number'];
+    $payment_option = $_POST['payment_option'];
+    
+    // Create order
+    $status = 'Pending';
+    $order_query = "INSERT INTO orders (user_id, total_price, status, name, address, phone_number, payment_option) 
+                    VALUES (?, ?, ?, ?, ?, ?, ?)";
+    $stmt = $conn->prepare($order_query);
+    $stmt->bind_param('idsssss', $user_id, $total_price, $status, $name, $address, $phone_number, $payment_option);
+    $stmt->execute();
+    $order_id = $stmt->insert_id;
+
+    // Insert order items
+    foreach ($cart_items as $item) {
+        $order_item_query = "INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (?, ?, ?, ?)";
+        $stmt = $conn->prepare($order_item_query);
+        $stmt->bind_param('iiid', $order_id, $item['product_id'], $item['quantity'], $item['price']);
+        $stmt->execute();
+    }
+
+    // Empty cart after order
+    $clear_cart_query = "DELETE FROM cart WHERE user_id = ?";
+    $stmt = $conn->prepare($clear_cart_query);
+    $stmt->bind_param('i', $user_id);
+    $stmt->execute();
+
+    // Redirect to confirmation page
+    header("Location: confirmation.php?order_id=$order_id");
+    exit();
+}
+?>
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Checkout</title>
+    <link rel="stylesheet" href="checkout.css">
+    <style>
+        /* Reset */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+/* Body styling */
+body {
+    font-family: Arial, sans-serif;
+    background-color: #f4f4f9;
+    color: #333;
+    padding: 20px;
+}
+
+/* Checkout container */
+.checkout-container {
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 30px;
+    background-color: #fff;
+    border-radius: 8px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+}
+
+.checkout-container h1 {
+    font-size: 2.5em;
+    color: #333;
+    margin-bottom: 30px;
+    text-align: center;
+}
+
+.checkout-container p {
+    font-size: 1.2em;
+    color: #555;
+    margin-bottom: 30px;
+    text-align: center;
+}
+
+/* Cart items */
+.cart-items ul {
+    list-style: none;
+    padding: 0;
+}
+
+.cart-items li {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid #ddd;
+    padding: 15px 0;
+}
+
+.item img {
+    width: 120px;
+    height: 120px;
+    object-fit: cover;
+    margin-right: 20px;
+    border-radius: 5px;
+}
+
+.item-details {
+    flex: 1;
+}
+
+.item-details h2 {
+    font-size: 1.5em;
+    color: #333;
+    margin-bottom: 10px;
+}
+
+.item-details p {
+    font-size: 1.1em;
+    color: #666;
+}
+
+/* Total price section */
+.total {
+    margin-top: 30px;
+    text-align: right;
+    font-size: 1.5em;
+    font-weight: bold;
+}
+
+.total h3 {
+    color: #333;
+}
+
+/* Checkout button */
+.checkout-button {
+    width: 100%;
+    padding: 15px;
+    background-color: #007bff;
+    color: #fff;
+    font-size: 1.3em;
+    border: none;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background-color 0.3s ease;
+    margin-top: 20px;
+}
+
+.checkout-button:hover {
+    background-color: #0056b3;
+}
+
+.checkout-button:focus {
+    outline: none;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 768px) {
+    .checkout-container {
+        padding: 20px;
+    }
+
+    .cart-items li {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .item img {
+        margin-bottom: 15px;
+    }
+
+    .checkout-button {
+        font-size: 1.2em;
+    }
+}
+
+    </style>
+</head>
+<body>
+
+<div class="checkout-container">
+    <h1>Checkout</h1>
+
+    <?php if (empty($cart_items)): ?>
+        <p>Your cart is empty. Please add some products to your cart before checking out.</p>
+    <?php else: ?>
+        <div class="cart-items">
+            <ul>
+                <?php foreach ($cart_items as $item): ?>
+                    <li>
+                        <div class="item">
+                            <img src="uploads/<?php echo htmlspecialchars($item['image']); ?>" alt="<?php echo htmlspecialchars($item['name']); ?>">
+                            <div class="item-details">
+                                <h2><?php echo htmlspecialchars($item['name']); ?></h2>
+                                <p>Quantity: <?php echo $item['quantity']; ?></p>
+                                <p>Price: $<?php echo number_format($item['price'], 2); ?></p>
+                            </div>
+                        </div>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+
+        <div class="total">
+            <h3>Total: $<?php echo number_format($total_price, 2); ?></h3>
+        </div>
+
+        <form action="checkout.php" method="POST">
+            <div class="form-group">
+                <label for="name">Name</label>
+                <input type="text" name="name" id="name" required>
+
+                <label for="address">Address</label>
+                <textarea name="address" id="address" rows="4" required></textarea>
+
+                <label for="phone_number">Phone Number</label>
+                <input type="text" name="phone_number" id="phone_number" required>
+
+                <label for="payment_option">Payment Option</label>
+                <select name="payment_option" id="payment_option" required>
+                    <option value="Credit Card">Credit Card</option>
+                    <option value="PayPal">PayPal</option>
+                    <option value="Cash on Delivery">Cash on Delivery</option>
+                </select>
+            </div>
+
+            <button type="submit" class="checkout-button" onclick="return confirm('Are you sure you want to purchase this item?');">Confirm Order</button>
+        </form>
+    <?php endif; ?>
+</div>
+
+</body>
+</html>
